@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>急診健保申覆小幫手｜免 API・自動去識別化・一鍵打包與列印</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 螢幕操作介面（列印時自動隱藏） -->
+  <div class="app-shell no-print">
+    <!-- 頂部導覽列 -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">ER</div>
+          <div>
+            <h1 class="brand-title">急診健保申覆小幫手</h1>
+            <p class="brand-subtitle">免 API 金鑰・純前端不存病歷・自動遮罩個資・臨床實證申覆 Prompt 打包</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="privacy-pill" title="所有處理均在本機瀏覽器記憶體進行，不傳送至任何後端資料庫，關閉分頁即清空">
+            🔒 零伺服器存檔・關頁即清空
+          </span>
+          <button type="button" id="btn-clear-all" class="btn btn-danger">
+            🗑️ 一鍵清除全部資料
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 三步驟進度導引 -->
+    <nav class="stepper" aria-label="操作流程">
+      <div class="step-item">
+        <span class="step-badge">1</span>
+        <span>填寫核刪項目並貼上急診病歷（自動去識別化）</span>
+      </div>
+      <span class="step-arrow" aria-hidden="true">→</span>
+      <div class="step-item">
+        <span class="step-badge">2</span>
+        <span>一鍵複製專家 Prompt，貼給 Gemini / ChatGPT</span>
+      </div>
+      <span class="step-arrow" aria-hidden="true">→</span>
+      <div class="step-item">
+        <span class="step-badge">3</span>
+        <span>貼回申覆文，一鍵清理格式複製或列印 A4</span>
+      </div>
+    </nav>
+
+    <!-- 主工作區（雙欄） -->
+    <main class="workspace">
+      <!-- 左欄：Step 1 輸入與去識別化 -->
+      <section class="column-left">
+        <!-- 卡片 1：核刪項目與策略 -->
+        <article class="card">
+          <div class="card-header">
+            <h2><span class="badge-num">1</span> 核刪項目與申覆策略</h2>
+          </div>
+
+          <div class="field-group">
+            <label for="denied-item" class="field-label">
+              申覆項目／醫令名稱或代碼 <span class="required">*</span>
+            </label>
+            <input
+              type="text"
+              id="denied-item"
+              class="text-input"
+              placeholder="例如：Brain CT without contrast (33070B)、Procalcitonin (PCT)、Piperacillin-Tazobactam..."
+            />
+            <div class="chip-row" aria-label="常見急診核刪項目快選">
+              <span class="chip-label">快選帶入：</span>
+              <button type="button" class="chip" data-item="Brain CT (腦部電腦斷層)">Brain CT</button>
+              <button type="button" class="chip" data-item="Chest / Abdomen CT (胸腹部電腦斷層)">Chest/Abd CT</button>
+              <button type="button" class="chip" data-item="CT Angiography (血管攝影 CT)">CTA</button>
+              <button type="button" class="chip" data-item="D-dimer">D-dimer</button>
+              <button type="button" class="chip" data-item="hs-Troponin I / T (高敏感心肌旋轉蛋白)">hs-Troponin</button>
+              <button type="button" class="chip" data-item="Procalcitonin (PCT)">PCT</button>
+              <button type="button" class="chip" data-item="Lactate (血中乳酸)">Lactate</button>
+              <button type="button" class="chip" data-item="NT-proBNP / BNP">NT-proBNP</button>
+              <button type="button" class="chip" data-item="Blood Culture (2 sets 血液培養)">Blood Culture</button>
+              <button type="button" class="chip" data-item="廣效抗生素 (如 Tazocin / Carbapenem / Vancomycin)">廣效抗生素</button>
+              <button type="button" class="chip" data-item="床邊急診超音波 (POCUS)">POCUS</button>
+              <button type="button" class="chip" data-item="急診留觀費／觀察床處置">急診留觀</button>
+              <button type="button" class="chip" data-item="短期重複檢驗追蹤">重複檢驗追蹤</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="denial-reason" class="field-label">
+              健保核刪理由／核減代碼（選填，填寫可讓 AI 精準反駁）
+            </label>
+            <input
+              type="text"
+              id="denial-reason"
+              class="text-input"
+              placeholder="例如：031 病歷記載不足以支持此項檢查、非必要之高階影像、短期重複檢驗..."
+            />
+            <div class="chip-row" aria-label="常見核刪理由快選">
+              <span class="chip-label">常見理由：</span>
+              <button type="button" class="chip chip-reason" data-reason="臨床必要性不足／不符合適應症">適應症／必要性不足</button>
+              <button type="button" class="chip chip-reason" data-reason="病歷記載不完整，缺乏足夠客觀佐證">病歷記載不足</button>
+              <button type="button" class="chip chip-reason" data-reason="短期內重複執行檢查或檢驗">短期重複檢查</button>
+              <button type="button" class="chip chip-reason" data-reason="用藥未依健保給付規定或抗生素升階理由不足">用藥／抗生素規定</button>
+              <button type="button" class="chip chip-reason" data-reason="檢驗或影像結果為陰性，疑似過度檢查">結果陰性疑過度檢查</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label for="tone-style" class="field-label">回覆風格與篇幅</label>
+              <select id="tone-style" class="select-input">
+                <option value="standard" selected>客氣但堅定・臨床實證版（標準推薦）</option>
+                <option value="concise">精簡條列版（適合系統字數限制，約 300–450 字）</option>
+                <option value="academic">高階學術強化版（高價影像／廣效抗生素專用）</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="output-format" class="field-label">AI 輸出結構</label>
+              <select id="output-format" class="select-input">
+                <option value="both" selected>同時產出「正式申覆版」＋「精簡貼上版」</option>
+                <option value="formal">僅產出「正式申覆版（分段條列）」</option>
+                <option value="plain">僅產出「純文字一段式（直接貼 HIS）」</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">強化申覆論點（可複選）</span>
+            <div class="checkbox-grid">
+              <label class="checkbox-item">
+                <input type="checkbox" id="opt-urgency" checked />
+                <span>強調急診當下時間急迫性與排除致命鑑別診斷</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="opt-ebm" checked />
+                <span>引用國際指引與臨床決策工具（ACEP / AHA / UpToDate / Wells / HEART 等）</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="opt-hindsight" checked />
+                <span>反駁「後見之明偏誤」（事後結果陰性 ≠ 事前無適應症）</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="opt-nhi" checked />
+                <span>對應台灣健保醫療給付規定與急診臨床常規</span>
+              </label>
+            </div>
+          </div>
+        </article>
+
+        <!-- 卡片 2：急診病歷與去識別化 -->
+        <article class="card">
+          <div class="card-header">
+            <h2><span class="badge-num">1B</span> 急診病歷與檢查結果（含去識別化防護）</h2>
+            <button type="button" id="btn-load-sample" class="btn btn-ghost btn-sm">
+              🧪 載入範例病歷測試
+            </button>
+          </div>
+
+          <div class="privacy-bar">
+            <label class="switch-label">
+              <input type="checkbox" id="opt-redact" checked />
+              <span><strong>自動去識別化遮罩個資</strong>（遮罩身分證、病歷號、姓名、電話；<strong>保留年齡與性別</strong>，生日自動換算為年齡）</span>
+            </label>
+            <div class="privacy-bar-right">
+              <span id="redact-status" class="status-badge status-neutral">尚未輸入病歷</span>
+              <button type="button" id="btn-toggle-preview" class="btn btn-ghost btn-sm">
+                👁️ 檢視遮罩結果
+              </button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <textarea
+              id="clinical-note"
+              class="textarea-input textarea-tall"
+              placeholder="請直接從醫院 HIS 系統複製貼上急診病歷內容（包含主訴 CC、現病史 PI、生命徵象 VS、理學檢查 PE、檢驗數值 Lab、影像報告 Imaging、急診處置與病程 ED Course）...&#10;&#10;※ 本工具完全在瀏覽器本機處理，不儲存任何病歷；開啟自動去識別化後，打包進 Prompt 的內容將自動遮罩病人個資。"
+            ></textarea>
+          </div>
+
+          <!-- 可折疊的遮罩後預覽區 -->
+          <div id="redacted-preview-box" class="preview-box hidden">
+            <div class="preview-box-header">
+              <strong>🛡️ 去識別化後的病歷預覽（將打包至右側 Prompt）</strong>
+              <span class="hint-text">請確認無殘留病人個資再複製貼給外部 AI</span>
+            </div>
+            <pre id="redacted-preview-text" class="preview-pre"></pre>
+          </div>
+        </article>
+      </section>
+
+      <!-- 右欄：Step 2 Prompt 打包 & Step 3 輸出列印 -->
+      <section class="column-right">
+        <!-- 卡片 3：Step 2 一鍵打包 Prompt -->
+        <article class="card card-highlight">
+          <div class="card-header">
+            <h2><span class="badge-num">2</span> 一鍵打包專家級 Prompt</h2>
+            <span id="prompt-char-count" class="meta-text">0 字</span>
+          </div>
+
+          <p class="card-desc">
+            已自動套用「醫學中心急診專科醫師 × 健保申覆審查應對」專家指令。點擊下方按鈕複製後，直接貼到您慣用的 AI 網頁版即可產出申覆文。
+          </p>
+
+          <div class="field-group">
+            <textarea
+              id="prompt-output"
+              class="textarea-input textarea-prompt"
+              readonly
+              aria-label="打包後的專家 Prompt"
+            ></textarea>
+          </div>
+
+          <div class="action-bar">
+            <button type="button" id="btn-copy-prompt" class="btn btn-primary btn-lg">
+              📋 一鍵複製完整 Prompt
+            </button>
+            <div class="ai-launchers" aria-label="快速開啟外部 AI 網頁">
+              <span class="launcher-label">開啟 AI 貼上：</span>
+              <a href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
+                Gemini ↗
+              </a>
+              <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
+                ChatGPT ↗
+              </a>
+              <a href="https://claude.ai/" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
+                Claude ↗
+              </a>
+            </div>
+          </div>
+        </article>
+
+        <!-- 卡片 4：Step 3 貼回申覆文、清理格式與列印 -->
+        <article class="card">
+          <div class="card-header">
+            <h2><span class="badge-num">3</span> 貼回 AI 申覆文・複製或列印 A4</h2>
+            <span id="reply-char-count" class="meta-text">0 字</span>
+          </div>
+
+          <p class="card-desc">
+            將 AI 產出的申覆理由貼於下方，可一鍵清除 Markdown 星號符號以便貼回醫院申覆系統，或直接列印成正式 A4 申覆書。
+          </p>
+
+          <div class="field-group">
+            <textarea
+              id="appeal-reply"
+              class="textarea-input textarea-reply"
+              placeholder="將 Gemini / ChatGPT 產出的申覆內容貼在這裡，可微調字句、一鍵去除 Markdown 符號並複製，或直接列印 A4 正式申覆單..."
+            ></textarea>
+          </div>
+
+          <!-- 選填：紙本列印表頭設定 -->
+          <details class="print-meta-details">
+            <summary>📄 紙本列印表頭設定（選填，僅用於 A4 列印，不存檔）</summary>
+            <div class="print-meta-grid">
+              <div>
+                <label for="meta-dept" class="field-label-sm">科別名稱</label>
+                <input type="text" id="meta-dept" class="text-input input-sm" value="急診醫學部" />
+              </div>
+              <div>
+                <label for="meta-case" class="field-label-sm">申覆案號／流水號（選填）</label>
+                <input type="text" id="meta-case" class="text-input input-sm" placeholder="例如：115-ER-001" />
+              </div>
+              <div>
+                <label for="meta-doctor" class="field-label-sm">申覆醫師（留空則印簽名欄）</label>
+                <input type="text" id="meta-doctor" class="text-input input-sm" placeholder="可留空親筆簽章" />
+              </div>
+            </div>
+          </details>
+
+          <div class="action-bar action-bar-wrap">
+            <button type="button" id="btn-clean-md" class="btn btn-secondary">
+              ✨ 清除 Markdown 符號
+            </button>
+            <button type="button" id="btn-copy-reply" class="btn btn-primary">
+              📋 複製純文字（貼回 HIS）
+            </button>
+            <button type="button" id="btn-print" class="btn btn-dark">
+              🖨️ 列印正式申覆單 (A4)
+            </button>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- 頁尾 -->
+    <footer class="footer">
+      <p>
+        ⚠️ <strong>臨床與資安提醒</strong>：本工具為純靜態前端輔助工具，不儲存任何病歷資料。複製至外部 AI 前，請務必確認已移除病人姓名、身分證字號與病歷號等可識別個資；AI 產出之實證與指引內容仍須由主治醫師依實際臨床病歷覆核後送出。
+      </p>
+    </footer>
+  </div>
+
+  <!-- 正式 A4 列印專用區塊（螢幕隱藏，列印時顯示） -->
+  <section id="print-sheet" class="print-only" aria-hidden="true">
+    <div class="print-header">
+      <h1 class="print-title">全民健康保險醫療費用核減申覆說明書</h1>
+      <div class="print-meta-row">
+        <span><strong>申覆科別：</strong><span id="print-dept">急診醫學部</span></span>
+        <span><strong>申覆日期：</strong><span id="print-date"></span></span>
+        <span id="print-case-wrap" class="hidden"><strong>案件編號：</strong><span id="print-case"></span></span>
+      </div>
+    </div>
+
+    <div class="print-box">
+      <div class="print-row">
+        <strong>申覆項目：</strong>
+        <span id="print-item">（未填寫）</span>
+      </div>
+      <div class="print-row" id="print-reason-wrap">
+        <strong>原核刪理由：</strong>
+        <span id="print-reason"></span>
+      </div>
+    </div>
+
+    <div class="print-body-section">
+      <h2 class="print-section-title">臨床申覆理由與醫學實證說明</h2>
+      <div id="print-body" class="print-body-text"></div>
+    </div>
+
+    <div class="print-signature">
+      <div class="sig-block">
+        <span>申覆醫師簽章：</span>
+        <span id="print-doctor" class="sig-line"></span>
+      </div>
+      <div class="sig-block">
+        <span>科主任覆核：</span>
+        <span class="sig-line"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast 提示訊息 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
