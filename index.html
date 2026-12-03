@@ -170,11 +170,25 @@
             </div>
           </div>
 
+          <!-- 本機 PDF 匯入區（純瀏覽器解析，不上傳伺服器） -->
+          <div id="pdf-dropzone" class="pdf-dropzone" role="button" tabindex="0" aria-label="上傳或拖曳急診病歷 PDF 檔案">
+            <input type="file" id="pdf-file-input" accept="application/pdf,.pdf" multiple class="hidden" />
+            <div class="pdf-dropzone-content">
+              <span class="pdf-icon" aria-hidden="true">📄</span>
+              <div class="pdf-dropzone-text">
+                <strong>點此選擇或拖曳「急診病歷 PDF」匯入</strong>
+                <span class="pdf-subtext">支援一次選取多份 PDF（如病歷＋檢驗報告）｜100% 瀏覽器本機讀取，檔案絕不上傳雲端</span>
+              </div>
+              <span class="btn btn-outline btn-sm pdf-pick-btn">選擇 PDF 檔</span>
+            </div>
+            <div id="pdf-status" class="pdf-status hidden"></div>
+          </div>
+
           <div class="field-group">
             <textarea
               id="clinical-note"
               class="textarea-input textarea-tall"
-              placeholder="請直接從醫院 HIS 系統複製貼上急診病歷內容（包含主訴 CC、現病史 PI、生命徵象 VS、理學檢查 PE、檢驗數值 Lab、影像報告 Imaging、急診處置與病程 ED Course）...&#10;&#10;※ 本工具完全在瀏覽器本機處理，不儲存任何病歷；開啟自動去識別化後，打包進 Prompt 的內容將自動遮罩病人個資。"
+              placeholder="請直接從醫院 HIS 系統複製貼上急診病歷內容，或使用上方「匯入急診病歷 PDF」自動擷取文字（包含主訴 CC、現病史 PI、生命徵象 VS、理學檢查 PE、檢驗數值 Lab、影像報告 Imaging、急診處置與病程 ED Course）...&#10;&#10;※ 本工具完全在瀏覽器本機處理，不儲存任何病歷；開啟自動去識別化後，打包進 Prompt 的內容將自動遮罩病人個資。"
             ></textarea>
           </div>
 
@@ -333,6 +347,8 @@
   <!-- Toast 提示訊息 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js"></script>
+  <!-- PDF.js（純前端本機解析 PDF 用，不傳送任何檔案至外部伺服器） -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="app.js" defer></script>
 </body>
 </html>

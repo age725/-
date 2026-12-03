@@ -22,6 +22,10 @@
   const elPreviewBox = document.getElementById("redacted-preview-box");
   const elPreviewText = document.getElementById("redacted-preview-text");
 
+  const elPdfDropzone = document.getElementById("pdf-dropzone");
+  const elPdfFileInput = document.getElementById("pdf-file-input");
+  const elPdfStatus = document.getElementById("pdf-status");
+
   const elClinicalNote = document.getElementById("clinical-note");
   const elPromptOutput = document.getElementById("prompt-output");
   const elPromptCharCount = document.getElementById("prompt-char-count");
@@ -373,6 +377,194 @@
   }
 
   /**
+   * 更新 PDF 匯入狀態列
+   */
+  function setPdfStatus(message, type = "info") {
+    if (!message) {
+      elPdfStatus.textContent = "";
+      elPdfStatus.className = "pdf-status hidden";
+      return;
+    }
+    elPdfStatus.textContent = message;
+    elPdfStatus.className = "pdf-status";
+    if (type === "error") elPdfStatus.classList.add("is-error");
+    if (type === "warn") elPdfStatus.classList.add("is-warn");
+  }
+
+  /**
+   * 純本機使用 PDF.js 解析單一 PDF 檔案並依 Y 座標智慧還原換行
+   * @param {File} file
+   * @param {(page: number, total: number) => void} onProgress
+   * @returns {Promise<{ text: string, numPages: number }>}
+   */
+  async function extractTextFromPdf(file, onProgress) {
+    if (!window.pdfjsLib) {
+      throw new Error("PDF_LIB_MISSING");
+    }
+
+    const pdfjsLib = window.pdfjsLib;
+    const PDFJS_CDN_BASE = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174";
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
+    }
+
+    const arrayBuffer = await file.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(arrayBuffer),
+      cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
+      cMapPacked: true,
+    });
+
+    const pdf = await loadingTask.promise;
+    const pageTexts = [];
+
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+      if (onProgress) onProgress(pageNum, pdf.numPages);
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+
+      // 依 Y 座標變化智慧還原行結構，避免表格或病歷段落黏成單行
+      let lines = [];
+      let currentLine = "";
+      let lastY = null;
+
+      for (const item of textContent.items) {
+        const str = item.str;
+        if (str === undefined) continue;
+        const y = item.transform ? Math.round(item.transform[5]) : null;
+
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+          if (currentLine.trim()) {
+            lines.push(currentLine.trimEnd());
+          }
+          currentLine = str;
+        } else {
+          if (currentLine && str && !currentLine.endsWith(" ") && !str.startsWith(" ")) {
+            // 中文字相鄰不額外補空格；英數字相鄰補空格避免黏字
+            const prevChar = currentLine.slice(-1);
+            const nextChar = str[0];
+            const isAsciiJoin = /[A-Za-z0-9.,:;)\]]/.test(prevChar) && /[A-Za-z0-9([]/.test(nextChar);
+            currentLine += isAsciiJoin ? ` ${str}` : str;
+          } else {
+            currentLine += str;
+          }
+        }
+
+        if (item.hasEOL) {
+          if (currentLine.trim()) {
+            lines.push(currentLine.trimEnd());
+          }
+          currentLine = "";
+          lastY = null;
+        } else if (y !== null) {
+          lastY = y;
+        }
+      }
+
+      if (currentLine.trim()) {
+        lines.push(currentLine.trimEnd());
+      }
+
+      const cleanedPage = lines.join("\n").trim();
+      if (cleanedPage) {
+        pageTexts.push(cleanedPage);
+      }
+    }
+
+    return {
+      text: pageTexts.join("\n\n"),
+      numPages: pdf.numPages,
+    };
+  }
+
+  /**
+   * 處理使用者選取或拖曳進來的 PDF 檔案（支援多檔）
+   * @param {FileList | File[]} fileList
+   */
+  async function handlePdfFiles(fileList) {
+    const files = Array.from(fileList || []).filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)
+    );
+
+    if (files.length === 0) {
+      showToast("⚠️ 請選擇副檔名為 .pdf 的檔案");
+      return;
+    }
+
+    if (!window.pdfjsLib) {
+      setPdfStatus(
+        "❌ PDF 解析引擎尚未載入（可能為離線或醫院網路封鎖 CDN），請改用複製貼上病歷文字。",
+        "error"
+      );
+      showToast("❌ 無法載入 PDF 解析元件，請直接複製貼上文字");
+      return;
+    }
+
+    let totalPagesImported = 0;
+    let importedFilesCount = 0;
+    const scannedFiles = [];
+    const extractedBlocks = [];
+
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setPdfStatus(`⏳ 正在本機解析「${file.name}」(${i + 1}/${files.length})...`);
+
+        const { text, numPages } = await extractTextFromPdf(file, (p, total) => {
+          setPdfStatus(`⏳ 正在本機解析「${file.name}」第 ${p}/${total} 頁...`);
+        });
+
+        if (!text || text.replace(/\s+/g, "").length < 10) {
+          scannedFiles.push(file.name);
+        } else {
+          const header = files.length > 1 ? `=== 匯入檔案：${file.name}（共 ${numPages} 頁）===\n` : "";
+          extractedBlocks.push(`${header}${text}`);
+          totalPagesImported += numPages;
+          importedFilesCount += 1;
+        }
+      }
+
+      if (extractedBlocks.length > 0) {
+        const existing = elClinicalNote.value.trim();
+        const combined = extractedBlocks.join("\n\n");
+        elClinicalNote.value = existing ? `${existing}\n\n${combined}` : combined;
+        buildPrompt();
+      }
+
+      if (scannedFiles.length > 0 && importedFilesCount === 0) {
+        setPdfStatus(
+          `⚠️「${scannedFiles.join("、")}」偵測不到可選取文字（可能為掃描圖片型 PDF），請改由 HIS 匯出文字型 PDF 或直接複製貼上。`,
+          "warn"
+        );
+        showToast("⚠️ 掃描圖片型 PDF 無法直接擷取文字");
+      } else if (scannedFiles.length > 0) {
+        setPdfStatus(
+          `✅ 已匯入 ${importedFilesCount} 份 PDF（共 ${totalPagesImported} 頁）並自動去識別化；另 ${scannedFiles.length} 份為圖片型 PDF 未擷取文字。`,
+          "warn"
+        );
+        showToast(`✅ 已匯入 ${importedFilesCount} 份 PDF 病歷`);
+      } else {
+        setPdfStatus(
+          `✅ 已於本機完成匯入 ${importedFilesCount} 份 PDF（共 ${totalPagesImported} 頁），並已自動套用個資去識別化！`
+        );
+        showToast(`✅ 成功匯入 ${totalPagesImported} 頁 PDF 病歷！`);
+      }
+    } catch (err) {
+      if (err && err.name === "PasswordException") {
+        setPdfStatus("❌ 此 PDF 設有密碼保護，請先解除密碼後再匯入。", "error");
+        showToast("❌ PDF 有密碼保護，無法解析");
+      } else {
+        console.error("PDF parse error:", err);
+        setPdfStatus("❌ PDF 解析失敗，請確認檔案未損毀，或直接從 PDF 複製文字貼上。", "error");
+        showToast("❌ PDF 解析失敗，請改用複製貼上");
+      }
+    } finally {
+      // 解析後立刻清空 file input，避免留存檔案參照
+      elPdfFileInput.value = "";
+    }
+  }
+
+  /**
    * 一鍵清除全部病歷、項目與申覆文（公用電腦離開前防護）
    */
   function handleClearAll() {
@@ -392,6 +584,8 @@
     elAppealReply.value = "";
     elMetaCase.value = "";
     elMetaDoctor.value = "";
+    elPdfFileInput.value = "";
+    setPdfStatus("");
     elPreviewBox.classList.add("hidden");
     elBtnTogglePreview.textContent = "👁️ 檢視遮罩結果";
 
@@ -516,6 +710,46 @@
 
   // 一鍵清除全部資料
   elBtnClearAll.addEventListener("click", handleClearAll);
+
+  // PDF 本機匯入（點選、鍵盤與拖曳）
+  elPdfDropzone.addEventListener("click", () => {
+    elPdfFileInput.click();
+  });
+
+  elPdfDropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      elPdfFileInput.click();
+    }
+  });
+
+  elPdfFileInput.addEventListener("change", (e) => {
+    if (e.target.files && e.target.files.length > 0) {
+      handlePdfFiles(e.target.files);
+    }
+  });
+
+  ["dragenter", "dragover"].forEach((evtName) => {
+    elPdfDropzone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      elPdfDropzone.classList.add("dragover");
+    });
+  });
+
+  ["dragleave", "drop"].forEach((evtName) => {
+    elPdfDropzone.addEventListener(evtName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      elPdfDropzone.classList.remove("dragover");
+    });
+  });
+
+  elPdfDropzone.addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handlePdfFiles(e.dataTransfer.files);
+    }
+  });
 
   // 載入範例病歷
   elBtnLoadSample.addEventListener("click", loadSampleCase);

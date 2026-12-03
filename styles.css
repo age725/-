@@ -453,6 +453,80 @@ body {
   color: var(--warning-text);
 }
 
+/* PDF 本機匯入拖曳區 */
+.pdf-dropzone {
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pdf-dropzone:hover,
+.pdf-dropzone:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.pdf-dropzone.dragover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+}
+
+.pdf-dropzone-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pdf-icon {
+  font-size: 24px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.pdf-dropzone-text {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13.5px;
+  color: var(--text-main);
+}
+
+.pdf-subtext {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.pdf-pick-btn {
+  pointer-events: none;
+}
+
+.pdf-status {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.pdf-status.is-error {
+  color: var(--danger);
+}
+
+.pdf-status.is-warn {
+  color: var(--warning-text);
+}
+
 /* 遮罩預覽盒 */
 .preview-box {
   margin-top: 12px;
