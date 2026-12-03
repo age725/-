@@ -18,6 +18,7 @@
 
   const elOptRedact = document.getElementById("opt-redact");
   const elRedactStatus = document.getElementById("redact-status");
+  const elBtnApplyRedact = document.getElementById("btn-apply-redact");
   const elBtnTogglePreview = document.getElementById("btn-toggle-preview");
   const elPreviewBox = document.getElementById("redacted-preview-box");
   const elPreviewText = document.getElementById("redacted-preview-text");
@@ -106,8 +107,10 @@
 
   /**
    * 台灣醫療病歷個資自動去識別化引擎（純本機 Regex）
-   * 原則：遮罩可識別個資，但刻意保留「年齡」與「性別」以利臨床決策與申覆評估；
-   *      若病歷記載出生年月日，將自動換算為「約 X 歲」後遮罩精確生日。
+   * 原則：
+   *  1. 支援台灣醫院 HIS 表格「無冒號」與「跨行換行」格式（例如 病歷號\n12345678、出生\n日期\n民國49年\n01月25日）
+   *  2. 刻意保留「年齡」與「性別」及「到院日期」，以利急診臨床決策與申覆評估
+   *  3. 出生年月日自動換算為「[生日已遮罩，約 X 歲]」
    * @param {string} rawText
    * @returns {{ text: string, count: number }}
    */
@@ -117,48 +120,67 @@
     let text = rawText;
     let count = 0;
 
-    // 先處理出生日期 / DOB：遮罩精確日期，但自動保留換算後的年齡（臨床申覆重要依據）
-    const dobRegex =
-      /((?:出生日期|出生年月日|生日|DOB|Birth\s*Date)\s*[:：]\s*)(?:民國\s*)?(\d{2,4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/gi;
-    text = text.replace(dobRegex, (_match, prefix, y, m, d) => {
+    // 1A. 帶標籤之出生日期 / DOB（支援跨行與無冒號，例如：出生\n日期\n民國49年\n01月25日）
+    const dobLabeledRegex =
+      /((?:出生\s*日期|出生\s*年月日|生日|DOB|Birth\s*Date)\s*[:：]?\s*)(?:民國\s*)?(\d{2,4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?/gi;
+    text = text.replace(dobLabeledRegex, (_match, prefix, y, m, d) => {
       count += 1;
       return `${prefix}${birthDateToApproxAge(y, m, d)}`;
     });
 
+    // 1B. 獨立出現之過去民國出生日期（例如「民國49年\n01月25日」，排除當年度到院日期）
+    const currentRocYear = new Date().getFullYear() - 1911;
+    const dobRocStandaloneRegex = /民國\s*(\d{1,3})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g;
+    text = text.replace(dobRocStandaloneRegex, (match, y, m, d) => {
+      const rocYear = parseInt(y, 10);
+      if (!Number.isNaN(rocYear) && rocYear > 0 && rocYear <= currentRocYear - 1) {
+        count += 1;
+        return birthDateToApproxAge(y, m, d);
+      }
+      return match;
+    });
+
+    // 2. 病人姓名（支援跨行與無冒號；避免誤遮欄位名稱或性別／年齡）
+    const nonNameKeywords = /^(?:性別|年齡|出生|日期|病歷|身分證|字號|到院|男|女|Male|Female|無|不詳)$/i;
+    const nameRegex =
+      /((?:病人\s*姓名|病患\s*姓名|患者\s*姓名|姓名|Patient\s*Name|Name)\s*[:：]?\s*)([\u4e00-\u9fa5·]{2,4}|[A-Za-z][A-Za-z\s,.'-]{2,28})(?=\s|$|[，。,；;（(]|性別|年齡|病歷|身分證)/gi;
+    text = text.replace(nameRegex, (match, prefix, candidate) => {
+      if (nonNameKeywords.test(candidate.trim())) {
+        return match;
+      }
+      count += 1;
+      return `${prefix}[姓名已遮罩]`;
+    });
+
     const rules = [
-      // 1. 台灣身分證字號 / 新舊式居留證號
+      // 3. 台灣身分證字號 / 新舊式居留證號（支援如 Q121305915）
       {
         regex: /\b[A-Za-z][1289ABCDabcd]\d{8}\b/g,
         replace: "[身分證字號已遮罩]",
       },
-      // 2. 病歷號 / Chart No / MRN / Patient ID
+      // 4. 病歷號 / Chart No / MRN / Patient ID（支援跨行與無冒號）
       {
-        regex: /((?:病歷號|病歷號碼|病患編號|Chart\s*No\.?|Chart\s*#|MRN|Patient\s*ID)\s*[:：#]?\s*)[A-Za-z0-9\-]{4,14}/gi,
+        regex: /((?:病歷\s*號(?:碼)?|病患\s*編號|Chart\s*No\.?|Chart\s*#|MRN|Patient\s*ID)\s*[:：#]?\s*)[A-Za-z0-9\-]{4,14}/gi,
         replace: "$1[病歷號已遮罩]",
       },
-      // 3. 病人姓名（帶標籤；不誤遮後方之性別與年齡）
-      {
-        regex: /((?:病人姓名|病患姓名|患者姓名|姓名|Patient\s*Name|Name)\s*[:：]\s*)(?:[\u4e00-\u9fa5·]{2,4}|[A-Za-z][A-Za-z\s,.'-]{2,28})(?=\s|$|[，。,；;（(]|性別|年齡|病歷號|身分證)/gi,
-        replace: "$1[姓名已遮罩]",
-      },
-      // 4. 台灣手機號碼
+      // 5. 台灣手機號碼
       {
         regex: /\b09\d{2}[-\s]?\d{3}[-\s]?\d{3}\b/g,
         replace: "[手機已遮罩]",
       },
-      // 5. 聯絡電話（帶標籤）
+      // 6. 聯絡電話（帶標籤，支援跨行與無冒號）
       {
-        regex: /((?:聯絡電話|連絡電話|電話|市話|Tel|Phone)\s*[:：]\s*)[\d\-()+\s]{7,15}/gi,
+        regex: /((?:聯絡\s*電話|連絡\s*電話|電話|市話|Tel|Phone)\s*[:：]?\s*)[\d\-()+\s]{7,15}/gi,
         replace: "$1[電話已遮罩]",
       },
-      // 6. 電子郵件
+      // 7. 電子郵件
       {
         regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
         replace: "[Email已遮罩]",
       },
-      // 7. 聯絡地址（帶標籤）
+      // 8. 聯絡地址（帶標籤，支援跨行與無冒號）
       {
-        regex: /((?:聯絡地址|連絡地址|戶籍地址|住址|地址|Address)\s*[:：]\s*)[^\n\r]{5,45}/gi,
+        regex: /((?:聯絡\s*地址|連絡\s*地址|戶籍\s*地址|住址|地址|Address)\s*[:：]?\s*)[^\n\r]{5,45}/gi,
         replace: "$1[地址已遮罩]",
       },
     ];
@@ -168,7 +190,7 @@
         count += 1;
         // 支援 $1 捕獲群組替換
         if (rule.replace.includes("$1") && typeof args[1] === "string") {
-          return rule.replace("$1", args[1]);
+          return rule.replace.replace("$1", () => args[1]);
         }
         return rule.replace;
       });
@@ -392,7 +414,8 @@
   }
 
   /**
-   * 純本機使用 PDF.js 解析單一 PDF 檔案並依 Y 座標智慧還原換行
+   * 純本機使用內建 PDF.js 解析單一 PDF 檔案並依 Y 座標智慧還原換行
+   * 採用同源 lib/pdf.worker.min.js，徹底解決 GitHub Pages 跨網域 Worker 被擋問題
    * @param {File} file
    * @param {(page: number, total: number) => void} onProgress
    * @returns {Promise<{ text: string, numPages: number }>}
@@ -403,19 +426,36 @@
     }
 
     const pdfjsLib = window.pdfjsLib;
-    const PDFJS_CDN_BASE = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174";
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
+    // 若頁面已透過 <script src="lib/pdf.worker.min.js"> 載入 window.pdfjsWorker，
+    // PDF.js 可直接於主執行緒安全執行（相容 GitHub Pages、醫院防火牆與 file://）；
+    // 否則退回同源相對路徑 workerSrc。
+    if (!window.pdfjsWorker && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "./lib/pdf.worker.min.js";
     }
 
     const arrayBuffer = await file.arrayBuffer();
-    const loadingTask = pdfjsLib.getDocument({
-      data: new Uint8Array(arrayBuffer),
-      cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
-      cMapPacked: true,
-    });
+    const rawBytes = new Uint8Array(arrayBuffer);
 
-    const pdf = await loadingTask.promise;
+    let pdf;
+    try {
+      // 優先啟用繁體中文 CMap 以支援醫院 HIS 常見 CID 中文字型
+      pdf = await pdfjsLib.getDocument({
+        data: rawBytes.slice(),
+        cMapUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/",
+        cMapPacked: true,
+        isEvalSupported: false,
+      }).promise;
+    } catch (firstErr) {
+      if (firstErr && firstErr.name === "PasswordException") {
+        throw firstErr;
+      }
+      // 若醫院網路封鎖外部 CDN CMap，自動改以純離線模式重新解析
+      pdf = await pdfjsLib.getDocument({
+        data: rawBytes.slice(),
+        isEvalSupported: false,
+      }).promise;
+    }
+
     const pageTexts = [];
 
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
@@ -526,9 +566,23 @@
 
       if (extractedBlocks.length > 0) {
         const existing = elClinicalNote.value.trim();
-        const combined = extractedBlocks.join("\n\n");
+        let combined = extractedBlocks.join("\n\n");
+        let redactedCount = 0;
+
+        // 若已勾選自動去識別化，匯入 PDF 時直接就地遮罩個資（保留年齡與性別），畫面立即呈現去識別化結果
+        if (elOptRedact.checked) {
+          const result = redactPHI(combined);
+          combined = result.text;
+          redactedCount = result.count;
+        }
+
         elClinicalNote.value = existing ? `${existing}\n\n${combined}` : combined;
         buildPrompt();
+
+        if (redactedCount > 0) {
+          elRedactStatus.textContent = `🛡️ 已於匯入時直接遮罩 ${redactedCount} 項個資（保留年齡與性別）`;
+          elRedactStatus.className = "status-badge status-safe";
+        }
       }
 
       if (scannedFiles.length > 0 && importedFilesCount === 0) {
@@ -640,6 +694,31 @@
   reactiveInputs.forEach((el) => {
     el.addEventListener("input", buildPrompt);
     el.addEventListener("change", buildPrompt);
+  });
+
+  // 確保在醫院各式瀏覽器右鍵貼上病歷時也必定即時觸發去識別化與 Prompt 更新
+  elClinicalNote.addEventListener("paste", () => {
+    setTimeout(buildPrompt, 0);
+  });
+  elClinicalNote.addEventListener("keyup", buildPrompt);
+
+  // 一鍵直接就地遮罩上方病歷輸入框的個資（保留年齡與性別）
+  elBtnApplyRedact.addEventListener("click", () => {
+    const raw = elClinicalNote.value;
+    if (!raw.trim()) {
+      showToast("⚠️ 尚未輸入病歷內容");
+      return;
+    }
+    const { text, count } = redactPHI(raw);
+    if (count === 0) {
+      showToast("✅ 目前病歷中未偵測到待遮罩個資（年齡與性別已保留）");
+      return;
+    }
+    elClinicalNote.value = text;
+    buildPrompt();
+    elRedactStatus.textContent = `🛡️ 已就地遮罩 ${count} 項個資（保留年齡與性別）`;
+    elRedactStatus.className = "status-badge status-safe";
+    showToast(`🛡️ 已將病歷框內 ${count} 項個資直接遮罩（年齡與性別已保留）`);
   });
 
   // 快選「核刪項目」Chips
