@@ -164,6 +164,9 @@
             </label>
             <div class="privacy-bar-right">
               <span id="redact-status" class="status-badge status-neutral">尚未輸入病歷</span>
+              <button type="button" id="btn-apply-redact" class="btn btn-ghost btn-sm" title="直接將下方病歷輸入框內的個資取代為遮罩文字">
+                🛡️ 立即套用遮罩
+              </button>
               <button type="button" id="btn-toggle-preview" class="btn btn-ghost btn-sm">
                 👁️ 檢視遮罩結果
               </button>
@@ -347,8 +350,9 @@
   <!-- Toast 提示訊息 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- PDF.js（純前端本機解析 PDF 用，不傳送任何檔案至外部伺服器） -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <!-- PDF.js（本機內建同源檔案，無跨網域 CORS 問題，純前端解析不上傳伺服器） -->
+  <script src="lib/pdf.min.js" defer></script>
+  <script src="lib/pdf.worker.min.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
